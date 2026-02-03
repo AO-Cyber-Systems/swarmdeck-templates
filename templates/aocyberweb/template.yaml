@@ -98,21 +98,21 @@ spec:
         cpu: "250m"
         memory: 256Mi
 
-    - name: redis
-      image: redis:7-alpine
+    - name: valkey
+      image: valkey/valkey:8-alpine
       replicas: 1
       ports:
         - 6379
       env:
-        REDIS_MAXMEMORY: 128mb
-        REDIS_MAXMEMORY_POLICY: allkeys-lru
+        VALKEY_MAXMEMORY: 128mb
+        VALKEY_MAXMEMORY_POLICY: allkeys-lru
       volumes:
-        - name: redis-data
+        - name: valkey-data
           target: /data
           type: volume
       healthCheck:
         command:
-          - redis-cli
+          - valkey-cli
           - ping
         interval: 10s
         timeout: 5s
@@ -122,7 +122,7 @@ spec:
         memory: 128Mi
 
   volumes:
-    redis-data:
+    valkey-data:
       driver: local
       labels:
         app: aocyberweb

@@ -114,7 +114,7 @@ spec:
         OPENAI_API_KEY: "${openai_api_key | }"
         GITHUB_APP_ID: "${github_app_id | }"
         GITHUB_WEBHOOK_SECRET: "${github_webhook_secret | }"
-        REDIS_URL: redis://redis:6379
+        VALKEY_URL: valkey://valkey:6379
         NATS_URL: nats://nats:4222
         PGVECTOR_URL: "postgres://aocodex:${supabase_service_key}@vector-db:5432/aocodex"
         MAX_FILE_SIZE_MB: "${max_file_size_mb | 10}"
@@ -129,7 +129,7 @@ spec:
         timeout: 5s
         retries: 3
       dependsOn:
-        - redis
+        - valkey
         - nats
         - vector-db
       resources:
@@ -146,7 +146,7 @@ spec:
         OPENAI_API_KEY: "${openai_api_key | }"
         GITHUB_APP_ID: "${github_app_id | }"
         NATS_URL: nats://nats:4222
-        REDIS_URL: redis://redis:6379
+        VALKEY_URL: valkey://valkey:6379
         PGVECTOR_URL: "postgres://aocodex:${supabase_service_key}@vector-db:5432/aocodex"
         MAX_FILE_SIZE_MB: "${max_file_size_mb | 10}"
         ANALYSIS_TIMEOUT_SECONDS: "${analysis_timeout_seconds | 300}"
@@ -162,7 +162,7 @@ spec:
         retries: 3
       dependsOn:
         - nats
-        - redis
+        - valkey
         - vector-db
       resources:
         cpu: "1000m"
@@ -193,21 +193,21 @@ spec:
         cpu: "500m"
         memory: 1Gi
 
-    - name: redis
-      image: redis:7-alpine
+    - name: valkey
+      image: valkey/valkey:8-alpine
       replicas: 1
       ports:
         - 6379
       env:
-        REDIS_MAXMEMORY: 256mb
-        REDIS_MAXMEMORY_POLICY: allkeys-lru
+        VALKEY_MAXMEMORY: 256mb
+        VALKEY_MAXMEMORY_POLICY: allkeys-lru
       volumes:
-        - name: redis-data
+        - name: valkey-data
           target: /data
           type: volume
       healthCheck:
         command:
-          - redis-cli
+          - valkey-cli
           - ping
         interval: 10s
         timeout: 5s
@@ -238,7 +238,7 @@ spec:
         app: aocodex
         component: vector-database
 
-    redis-data:
+    valkey-data:
       driver: local
       labels:
         app: aocodex
@@ -268,8 +268,8 @@ spec:
       condition: healthy
       timeout: 60s
 
-    - name: redis-ready
-      service: redis
+    - name: valkey-ready
+      service: valkey
       condition: healthy
       timeout: 60s
 

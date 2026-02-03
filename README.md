@@ -11,9 +11,10 @@ This repository contains curated application templates that can be automatically
 | Template | Description | Services |
 |----------|-------------|----------|
 | [Supabase](templates/supabase/) | Self-hosted Firebase alternative with PostgreSQL, Auth, REST API, Realtime, and Storage | 9 services |
+| [Valkey](templates/valkey/) | High-performance key-value store (Redis-compatible fork) | 1 service |
 | [AOCyberWeb](templates/aocyberweb/) | AO Cyber Systems web hub application | 3 services |
-| [AOSentry](templates/aosentry/) | Security monitoring and threat detection platform | 4 services |
-| [AOCodex](templates/aocodex/) | AI-powered code analysis and documentation platform | 3 services |
+| [AOSentry](templates/aosentry/) | Security monitoring and threat detection platform | 6 services |
+| [AOCodex](templates/aocodex/) | AI-powered code analysis and documentation platform | 6 services |
 
 ## Using Templates with SwarmDeck
 

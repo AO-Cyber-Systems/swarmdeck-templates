@@ -10,7 +10,7 @@ Deploy [AOSentry](https://aocyber.com/products/aosentry) - a security monitoring
 | api | REST API for security data | 8080 |
 | collector | Event ingestion service | 8081, 514 (syslog) |
 | analyzer | Threat detection and ML analysis | 8082 |
-| redis | Caching and session storage | 6379 |
+| valkey | Caching and session storage | 6379 |
 | nats | Event streaming and messaging | 4222, 8222 |
 
 ## Features
@@ -57,7 +57,7 @@ openssl rand -hex 32
 | API (x2) | 1 core | 1GB |
 | Collector (x2) | 0.5 core | 512MB |
 | Analyzer (x2) | 1 core | 2GB |
-| Redis | 0.1 core | 256MB |
+| Valkey | 0.1 core | 256MB |
 | NATS | 0.1 core | 128MB |
 | **Total** | **~3.2 cores** | **~4.4GB** |
 

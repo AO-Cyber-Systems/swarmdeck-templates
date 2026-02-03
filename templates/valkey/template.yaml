@@ -1,0 +1,108 @@
+apiVersion: swarmdeck/v1
+kind: AppTemplate
+metadata:
+  name: valkey
+  version: "1.0.0"
+  description: Valkey - High-performance open-source key-value store (Redis fork)
+  icon: https://valkey.io/favicon.ico
+  tags:
+    - cache
+    - database
+    - key-value
+    - session
+    - queue
+spec:
+  variables:
+    - name: valkey_password
+      type: secret
+      required: false
+      description: Optional password for authentication (leave empty for no auth)
+
+    - name: maxmemory
+      type: string
+      default: 256mb
+      description: Maximum memory limit (e.g., 256mb, 1gb)
+
+    - name: maxmemory_policy
+      type: string
+      default: allkeys-lru
+      description: Eviction policy when maxmemory is reached
+
+    - name: appendonly
+      type: boolean
+      default: true
+      description: Enable append-only file persistence
+
+    - name: save_seconds
+      type: number
+      default: 60
+      description: RDB snapshot interval in seconds
+
+    - name: save_changes
+      type: number
+      default: 1000
+      description: Minimum changes before RDB snapshot
+
+    - name: replicas
+      type: number
+      default: 1
+      description: Number of Valkey replicas (1 for standalone, 3+ for cluster)
+
+    - name: enable_cluster
+      type: boolean
+      default: false
+      description: Enable Valkey cluster mode
+
+  services:
+    - name: valkey
+      image: valkey/valkey:8-alpine
+      replicas: "${replicas | 1}"
+      ports:
+        - 6379
+        - 16379
+      env:
+        VALKEY_MAXMEMORY: "${maxmemory | 256mb}"
+        VALKEY_MAXMEMORY_POLICY: "${maxmemory_policy | allkeys-lru}"
+        VALKEY_APPENDONLY: "${appendonly | yes}"
+        VALKEY_SAVE: "${save_seconds | 60} ${save_changes | 1000}"
+        VALKEY_PASSWORD: "${valkey_password | }"
+        VALKEY_CLUSTER_ENABLED: "${enable_cluster | no}"
+      volumes:
+        - name: valkey-data
+          target: /data
+          type: volume
+      healthCheck:
+        command:
+          - valkey-cli
+          - ping
+        interval: 10s
+        timeout: 5s
+        retries: 3
+      resources:
+        cpu: "250m"
+        memory: 512Mi
+
+  volumes:
+    valkey-data:
+      driver: local
+      labels:
+        app: valkey
+        component: data
+
+  ingress:
+    valkey:
+      path: /
+      service: valkey
+      port: 6379
+      description: Valkey TCP port (not HTTP - use for internal routing only)
+
+  healthGates:
+    - name: valkey-ready
+      service: valkey
+      condition: healthy
+      timeout: 60s
+
+  rollback:
+    trigger: health_gate_failed
+    strategy: instant
+    preserveLogs: true

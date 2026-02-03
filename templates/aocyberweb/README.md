@@ -8,7 +8,7 @@ Deploy the [AO Cyber Systems](https://aocyber.com) Web Hub - the central portal 
 |---------|-------------|------|
 | web | SvelteKit frontend application | 3000 |
 | api | Go backend API service | 8080 |
-| redis | Session and caching layer | 6379 |
+| valkey | Session and caching layer | 6379 |
 
 ## Required Variables
 
@@ -40,7 +40,7 @@ Deploy the [AO Cyber Systems](https://aocyber.com) Web Hub - the central portal 
 |-----------|-----|--------|
 | Web (x2) | 0.5 core | 512MB |
 | API (x2) | 0.5 core | 512MB |
-| Redis | 0.1 core | 128MB |
+| Valkey | 0.1 core | 128MB |
 | **Total** | **~1.1 cores** | **~1.2GB** |
 
 ## Ingress Routes

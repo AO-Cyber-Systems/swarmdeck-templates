@@ -10,7 +10,7 @@ Deploy [AOCodex](https://aocyber.com/products/aocodex) - an AI-powered code anal
 | api | REST API and webhook handler | 8080 |
 | worker | Background analysis workers | - |
 | vector-db | PostgreSQL with pgvector for embeddings | 5432 |
-| redis | Caching and job queues | 6379 |
+| valkey | Caching and job queues | 6379 |
 | nats | Event streaming | 4222, 8222 |
 
 ## Features
@@ -53,7 +53,7 @@ Deploy [AOCodex](https://aocyber.com/products/aocodex) - an AI-powered code anal
 | API (x2) | 1 core | 1GB |
 | Worker (x2) | 2 cores | 4GB |
 | Vector DB | 0.5 core | 1GB |
-| Redis | 0.1 core | 256MB |
+| Valkey | 0.1 core | 256MB |
 | NATS | 0.1 core | 128MB |
 | **Total** | **~4.2 cores** | **~6.9GB** |
 

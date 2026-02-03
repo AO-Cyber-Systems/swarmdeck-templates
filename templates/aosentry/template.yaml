@@ -99,7 +99,7 @@ spec:
         ALERT_EMAIL: "${alert_email | }"
         SLACK_WEBHOOK_URL: "${slack_webhook_url | }"
         RETENTION_DAYS: "${retention_days | 90}"
-        REDIS_URL: redis://redis:6379
+        VALKEY_URL: valkey://valkey:6379
         NATS_URL: nats://nats:4222
         LOG_LEVEL: info
         ENVIRONMENT: "${environment.type | production}"
@@ -109,7 +109,7 @@ spec:
         timeout: 5s
         retries: 3
       dependsOn:
-        - redis
+        - valkey
         - nats
       resources:
         cpu: "500m"
@@ -148,7 +148,7 @@ spec:
         SUPABASE_URL: "${supabase_url}"
         SUPABASE_SERVICE_KEY: "${supabase_service_key}"
         NATS_URL: nats://nats:4222
-        REDIS_URL: redis://redis:6379
+        VALKEY_URL: valkey://valkey:6379
         ENABLE_ML_DETECTION: "${enable_ml_detection | true}"
         ALERT_EMAIL: "${alert_email | }"
         SLACK_WEBHOOK_URL: "${slack_webhook_url | }"
@@ -160,26 +160,26 @@ spec:
         retries: 3
       dependsOn:
         - nats
-        - redis
+        - valkey
       resources:
         cpu: "500m"
         memory: 1Gi
 
-    - name: redis
-      image: redis:7-alpine
+    - name: valkey
+      image: valkey/valkey:8-alpine
       replicas: 1
       ports:
         - 6379
       env:
-        REDIS_MAXMEMORY: 256mb
-        REDIS_MAXMEMORY_POLICY: allkeys-lru
+        VALKEY_MAXMEMORY: 256mb
+        VALKEY_MAXMEMORY_POLICY: allkeys-lru
       volumes:
-        - name: redis-data
+        - name: valkey-data
           target: /data
           type: volume
       healthCheck:
         command:
-          - redis-cli
+          - valkey-cli
           - ping
         interval: 10s
         timeout: 5s
@@ -206,7 +206,7 @@ spec:
         memory: 128Mi
 
   volumes:
-    redis-data:
+    valkey-data:
       driver: local
       labels:
         app: aosentry
@@ -237,8 +237,8 @@ spec:
       condition: healthy
       timeout: 60s
 
-    - name: redis-ready
-      service: redis
+    - name: valkey-ready
+      service: valkey
       condition: healthy
       timeout: 60s
 
