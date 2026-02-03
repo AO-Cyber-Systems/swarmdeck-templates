@@ -1,0 +1,289 @@
+apiVersion: swarmdeck/v1
+kind: AppTemplate
+metadata:
+  name: aocodex
+  version: "1.0.0"
+  description: AOCodex - AI-powered code analysis, documentation, and knowledge management platform
+  icon: https://aocyber.com/products/aocodex/icon.png
+  tags:
+    - ai
+    - code-analysis
+    - documentation
+    - aocyber
+    - developer-tools
+spec:
+  variables:
+    - name: supabase_url
+      type: string
+      required: true
+      description: Supabase API URL for authentication and data storage
+
+    - name: supabase_anon_key
+      type: secret
+      required: true
+      description: Supabase anonymous API key
+
+    - name: supabase_service_key
+      type: secret
+      required: true
+      description: Supabase service role API key
+
+    - name: anthropic_api_key
+      type: secret
+      required: true
+      description: Anthropic API key for Claude AI features
+
+    - name: openai_api_key
+      type: secret
+      required: false
+      description: OpenAI API key for embeddings (optional)
+
+    - name: github_app_id
+      type: string
+      required: false
+      description: GitHub App ID for repository integration
+
+    - name: github_app_private_key
+      type: secret
+      required: false
+      description: GitHub App private key (PEM format)
+
+    - name: github_webhook_secret
+      type: secret
+      required: false
+      description: GitHub webhook secret for push events
+
+    - name: max_file_size_mb
+      type: number
+      default: 10
+      description: Maximum file size to analyze in MB
+
+    - name: analysis_timeout_seconds
+      type: number
+      default: 300
+      description: Timeout for code analysis jobs
+
+    - name: enable_auto_docs
+      type: boolean
+      default: true
+      description: Enable automatic documentation generation
+
+    - name: web_replicas
+      type: number
+      default: 2
+      description: Number of web frontend replicas
+
+    - name: worker_replicas
+      type: number
+      default: 2
+      description: Number of analysis worker replicas
+
+  services:
+    - name: web
+      image: ghcr.io/ao-cyber-systems/aocodex-web:latest
+      replicas: "${web_replicas | 2}"
+      ports:
+        - 3000
+      env:
+        NODE_ENV: production
+        PUBLIC_SUPABASE_URL: "${supabase_url}"
+        PUBLIC_SUPABASE_ANON_KEY: "${supabase_anon_key}"
+        PUBLIC_API_URL: http://api:8080
+        ORIGIN: "${environment.domain}"
+      healthCheck:
+        path: /health
+        interval: 10s
+        timeout: 5s
+        retries: 3
+      dependsOn:
+        - api
+      resources:
+        cpu: "250m"
+        memory: 256Mi
+
+    - name: api
+      image: ghcr.io/ao-cyber-systems/aocodex-api:latest
+      replicas: 2
+      ports:
+        - 8080
+      env:
+        PORT: "8080"
+        SUPABASE_URL: "${supabase_url}"
+        SUPABASE_SERVICE_KEY: "${supabase_service_key}"
+        ANTHROPIC_API_KEY: "${anthropic_api_key}"
+        OPENAI_API_KEY: "${openai_api_key | }"
+        GITHUB_APP_ID: "${github_app_id | }"
+        GITHUB_WEBHOOK_SECRET: "${github_webhook_secret | }"
+        REDIS_URL: redis://redis:6379
+        NATS_URL: nats://nats:4222
+        PGVECTOR_URL: "postgres://aocodex:${supabase_service_key}@vector-db:5432/aocodex"
+        MAX_FILE_SIZE_MB: "${max_file_size_mb | 10}"
+        ENABLE_AUTO_DOCS: "${enable_auto_docs | true}"
+        LOG_LEVEL: info
+        ENVIRONMENT: "${environment.type | production}"
+      envFrom:
+        - secret: github-app-key
+      healthCheck:
+        path: /health
+        interval: 10s
+        timeout: 5s
+        retries: 3
+      dependsOn:
+        - redis
+        - nats
+        - vector-db
+      resources:
+        cpu: "500m"
+        memory: 512Mi
+
+    - name: worker
+      image: ghcr.io/ao-cyber-systems/aocodex-worker:latest
+      replicas: "${worker_replicas | 2}"
+      env:
+        SUPABASE_URL: "${supabase_url}"
+        SUPABASE_SERVICE_KEY: "${supabase_service_key}"
+        ANTHROPIC_API_KEY: "${anthropic_api_key}"
+        OPENAI_API_KEY: "${openai_api_key | }"
+        GITHUB_APP_ID: "${github_app_id | }"
+        NATS_URL: nats://nats:4222
+        REDIS_URL: redis://redis:6379
+        PGVECTOR_URL: "postgres://aocodex:${supabase_service_key}@vector-db:5432/aocodex"
+        MAX_FILE_SIZE_MB: "${max_file_size_mb | 10}"
+        ANALYSIS_TIMEOUT_SECONDS: "${analysis_timeout_seconds | 300}"
+        ENABLE_AUTO_DOCS: "${enable_auto_docs | true}"
+        LOG_LEVEL: info
+      envFrom:
+        - secret: github-app-key
+      healthCheck:
+        command:
+          - /app/healthcheck
+        interval: 30s
+        timeout: 10s
+        retries: 3
+      dependsOn:
+        - nats
+        - redis
+        - vector-db
+      resources:
+        cpu: "1000m"
+        memory: 2Gi
+
+    - name: vector-db
+      image: pgvector/pgvector:pg16
+      replicas: 1
+      ports:
+        - 5432
+      env:
+        POSTGRES_USER: aocodex
+        POSTGRES_PASSWORD: "${supabase_service_key}"
+        POSTGRES_DB: aocodex
+      volumes:
+        - name: vector-data
+          target: /var/lib/postgresql/data
+          type: volume
+      healthCheck:
+        command:
+          - pg_isready
+          - -U
+          - aocodex
+        interval: 10s
+        timeout: 5s
+        retries: 10
+      resources:
+        cpu: "500m"
+        memory: 1Gi
+
+    - name: redis
+      image: redis:7-alpine
+      replicas: 1
+      ports:
+        - 6379
+      env:
+        REDIS_MAXMEMORY: 256mb
+        REDIS_MAXMEMORY_POLICY: allkeys-lru
+      volumes:
+        - name: redis-data
+          target: /data
+          type: volume
+      healthCheck:
+        command:
+          - redis-cli
+          - ping
+        interval: 10s
+        timeout: 5s
+        retries: 3
+      resources:
+        cpu: "100m"
+        memory: 256Mi
+
+    - name: nats
+      image: nats:2.10-alpine
+      replicas: 1
+      ports:
+        - 4222
+        - 8222
+      healthCheck:
+        path: /healthz
+        interval: 10s
+        timeout: 5s
+        retries: 3
+      resources:
+        cpu: "100m"
+        memory: 128Mi
+
+  volumes:
+    vector-data:
+      driver: local
+      labels:
+        app: aocodex
+        component: vector-database
+
+    redis-data:
+      driver: local
+      labels:
+        app: aocodex
+        component: cache
+
+  ingress:
+    web:
+      path: /
+      service: web
+      port: 3000
+      description: AOCodex web interface
+
+    api:
+      path: /api
+      service: api
+      port: 8080
+      description: AOCodex REST API
+
+  healthGates:
+    - name: vector-db-ready
+      service: vector-db
+      condition: healthy
+      timeout: 120s
+
+    - name: nats-ready
+      service: nats
+      condition: healthy
+      timeout: 60s
+
+    - name: redis-ready
+      service: redis
+      condition: healthy
+      timeout: 60s
+
+    - name: api-ready
+      service: api
+      condition: healthy
+      timeout: 60s
+
+    - name: worker-ready
+      service: worker
+      condition: healthy
+      timeout: 120s
+
+  rollback:
+    trigger: health_gate_failed
+    strategy: instant
+    preserveLogs: true

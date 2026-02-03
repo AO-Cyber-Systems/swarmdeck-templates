@@ -1,0 +1,258 @@
+apiVersion: swarmdeck/v1
+kind: AppTemplate
+metadata:
+  name: aosentry
+  version: "1.0.0"
+  description: AOSentry - Security monitoring and threat detection platform for cloud infrastructure
+  icon: https://aocyber.com/products/aosentry/icon.png
+  tags:
+    - security
+    - monitoring
+    - threat-detection
+    - aocyber
+    - siem
+spec:
+  variables:
+    - name: supabase_url
+      type: string
+      required: true
+      description: Supabase API URL for authentication and data storage
+
+    - name: supabase_service_key
+      type: secret
+      required: true
+      description: Supabase service role API key
+
+    - name: encryption_key
+      type: secret
+      required: true
+      description: AES-256 encryption key for sensitive data (32 bytes hex)
+
+    - name: webhook_secret
+      type: secret
+      required: true
+      description: Secret for validating incoming webhooks
+
+    - name: alert_email
+      type: string
+      required: false
+      description: Email address for critical security alerts
+
+    - name: slack_webhook_url
+      type: string
+      required: false
+      description: Slack webhook URL for alert notifications
+
+    - name: retention_days
+      type: number
+      default: 90
+      description: Number of days to retain security events
+
+    - name: collector_replicas
+      type: number
+      default: 2
+      description: Number of event collector replicas
+
+    - name: analyzer_replicas
+      type: number
+      default: 2
+      description: Number of threat analyzer replicas
+
+    - name: enable_ml_detection
+      type: boolean
+      default: true
+      description: Enable machine learning threat detection
+
+  services:
+    - name: dashboard
+      image: ghcr.io/ao-cyber-systems/aosentry-dashboard:latest
+      replicas: 2
+      ports:
+        - 3000
+      env:
+        NODE_ENV: production
+        PUBLIC_SUPABASE_URL: "${supabase_url}"
+        PUBLIC_API_URL: http://api:8080
+        ORIGIN: "${environment.domain}"
+      healthCheck:
+        path: /health
+        interval: 10s
+        timeout: 5s
+        retries: 3
+      dependsOn:
+        - api
+      resources:
+        cpu: "250m"
+        memory: 256Mi
+
+    - name: api
+      image: ghcr.io/ao-cyber-systems/aosentry-api:latest
+      replicas: 2
+      ports:
+        - 8080
+      env:
+        PORT: "8080"
+        SUPABASE_URL: "${supabase_url}"
+        SUPABASE_SERVICE_KEY: "${supabase_service_key}"
+        ENCRYPTION_KEY: "${encryption_key}"
+        WEBHOOK_SECRET: "${webhook_secret}"
+        ALERT_EMAIL: "${alert_email | }"
+        SLACK_WEBHOOK_URL: "${slack_webhook_url | }"
+        RETENTION_DAYS: "${retention_days | 90}"
+        REDIS_URL: redis://redis:6379
+        NATS_URL: nats://nats:4222
+        LOG_LEVEL: info
+        ENVIRONMENT: "${environment.type | production}"
+      healthCheck:
+        path: /health
+        interval: 10s
+        timeout: 5s
+        retries: 3
+      dependsOn:
+        - redis
+        - nats
+      resources:
+        cpu: "500m"
+        memory: 512Mi
+
+    - name: collector
+      image: ghcr.io/ao-cyber-systems/aosentry-collector:latest
+      replicas: "${collector_replicas | 2}"
+      ports:
+        - 8081
+        - 514
+      env:
+        PORT: "8081"
+        SYSLOG_PORT: "514"
+        NATS_URL: nats://nats:4222
+        ENCRYPTION_KEY: "${encryption_key}"
+        LOG_LEVEL: info
+      healthCheck:
+        path: /health
+        interval: 10s
+        timeout: 5s
+        retries: 3
+      dependsOn:
+        - nats
+      resources:
+        cpu: "250m"
+        memory: 256Mi
+
+    - name: analyzer
+      image: ghcr.io/ao-cyber-systems/aosentry-analyzer:latest
+      replicas: "${analyzer_replicas | 2}"
+      ports:
+        - 8082
+      env:
+        PORT: "8082"
+        SUPABASE_URL: "${supabase_url}"
+        SUPABASE_SERVICE_KEY: "${supabase_service_key}"
+        NATS_URL: nats://nats:4222
+        REDIS_URL: redis://redis:6379
+        ENABLE_ML_DETECTION: "${enable_ml_detection | true}"
+        ALERT_EMAIL: "${alert_email | }"
+        SLACK_WEBHOOK_URL: "${slack_webhook_url | }"
+        LOG_LEVEL: info
+      healthCheck:
+        path: /health
+        interval: 10s
+        timeout: 5s
+        retries: 3
+      dependsOn:
+        - nats
+        - redis
+      resources:
+        cpu: "500m"
+        memory: 1Gi
+
+    - name: redis
+      image: redis:7-alpine
+      replicas: 1
+      ports:
+        - 6379
+      env:
+        REDIS_MAXMEMORY: 256mb
+        REDIS_MAXMEMORY_POLICY: allkeys-lru
+      volumes:
+        - name: redis-data
+          target: /data
+          type: volume
+      healthCheck:
+        command:
+          - redis-cli
+          - ping
+        interval: 10s
+        timeout: 5s
+        retries: 3
+      resources:
+        cpu: "100m"
+        memory: 256Mi
+
+    - name: nats
+      image: nats:2.10-alpine
+      replicas: 1
+      ports:
+        - 4222
+        - 8222
+      env:
+        NATS_CONFIG: /etc/nats/nats-server.conf
+      healthCheck:
+        path: /healthz
+        interval: 10s
+        timeout: 5s
+        retries: 3
+      resources:
+        cpu: "100m"
+        memory: 128Mi
+
+  volumes:
+    redis-data:
+      driver: local
+      labels:
+        app: aosentry
+        component: cache
+
+  ingress:
+    dashboard:
+      path: /
+      service: dashboard
+      port: 3000
+      description: AOSentry security dashboard
+
+    api:
+      path: /api
+      service: api
+      port: 8080
+      description: AOSentry REST API
+
+    collector:
+      path: /collect
+      service: collector
+      port: 8081
+      description: Event collection endpoint
+
+  healthGates:
+    - name: nats-ready
+      service: nats
+      condition: healthy
+      timeout: 60s
+
+    - name: redis-ready
+      service: redis
+      condition: healthy
+      timeout: 60s
+
+    - name: api-ready
+      service: api
+      condition: healthy
+      timeout: 60s
+
+    - name: analyzer-ready
+      service: analyzer
+      condition: healthy
+      timeout: 120s
+
+  rollback:
+    trigger: health_gate_failed
+    strategy: instant
+    preserveLogs: true

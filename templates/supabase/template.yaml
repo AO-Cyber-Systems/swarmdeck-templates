@@ -1,0 +1,517 @@
+apiVersion: swarmdeck/v1
+kind: AppTemplate
+metadata:
+  name: supabase
+  version: "2.0.0"
+  description: Supabase Self-Hosted - Complete backend platform with PostgreSQL, Auth, REST API, Realtime, Storage, and Studio dashboard
+  icon: https://supabase.com/favicon/favicon-32x32.png
+  tags:
+    - database
+    - auth
+    - api
+    - realtime
+    - storage
+    - backend
+spec:
+  variables:
+    - name: postgres_password
+      type: secret
+      required: true
+      description: PostgreSQL superuser password
+
+    - name: jwt_secret
+      type: secret
+      required: true
+      description: JWT secret for signing tokens (min 32 chars)
+
+    - name: anon_key
+      type: secret
+      required: true
+      description: Anonymous API key (JWT with anon role)
+
+    - name: service_role_key
+      type: secret
+      required: true
+      description: Service role API key (JWT with service_role)
+
+    - name: dashboard_username
+      type: string
+      default: supabase
+      description: Studio dashboard username
+
+    - name: dashboard_password
+      type: secret
+      required: true
+      description: Studio dashboard password
+
+    - name: smtp_host
+      type: string
+      required: false
+      description: SMTP server for auth emails
+
+    - name: smtp_port
+      type: number
+      default: 587
+      description: SMTP port
+
+    - name: smtp_user
+      type: string
+      required: false
+      description: SMTP username
+
+    - name: smtp_password
+      type: secret
+      required: false
+      description: SMTP password
+
+    - name: smtp_sender
+      type: string
+      default: noreply@example.com
+      description: Email sender address
+
+    - name: site_url
+      type: string
+      default: http://localhost:3000
+      description: Your application URL for redirects
+
+    - name: enable_signup
+      type: boolean
+      default: true
+      description: Enable user registration
+
+    - name: jwt_expiry
+      type: number
+      default: 3600
+      description: JWT token expiry in seconds
+
+    - name: file_size_limit
+      type: string
+      default: 50MiB
+      description: Maximum file upload size
+
+  services:
+    - name: db
+      image: supabase/postgres:15.8.1.085
+      replicas: 1
+      ports:
+        - 5432
+      env:
+        POSTGRES_HOST: /var/run/postgresql
+        PGPORT: "5432"
+        POSTGRES_PORT: "5432"
+        PGPASSWORD: "${postgres_password}"
+        POSTGRES_PASSWORD: "${postgres_password}"
+        PGDATABASE: postgres
+        POSTGRES_DB: postgres
+        JWT_SECRET: "${jwt_secret}"
+        JWT_EXP: "${jwt_expiry | 3600}"
+      volumes:
+        - name: db-data
+          target: /var/lib/postgresql/data
+          type: volume
+      healthCheck:
+        command:
+          - pg_isready
+          - -U
+          - postgres
+          - -h
+          - localhost
+        interval: 5s
+        timeout: 5s
+        retries: 10
+      resources:
+        cpu: "1000m"
+        memory: 2Gi
+
+    - name: kong
+      image: kong:2.8.1
+      replicas: 1
+      ports:
+        - 8000
+        - 8443
+      env:
+        KONG_DATABASE: "off"
+        KONG_DECLARATIVE_CONFIG: /home/kong/kong.yml
+        KONG_DNS_ORDER: LAST,A,CNAME
+        KONG_PLUGINS: request-transformer,cors,key-auth,acl,basic-auth
+        KONG_NGINX_PROXY_PROXY_BUFFER_SIZE: 160k
+        KONG_NGINX_PROXY_PROXY_BUFFERS: 64 160k
+        SUPABASE_ANON_KEY: "${anon_key}"
+        SUPABASE_SERVICE_KEY: "${service_role_key}"
+        DASHBOARD_USERNAME: "${dashboard_username | supabase}"
+        DASHBOARD_PASSWORD: "${dashboard_password}"
+      configs:
+        - name: kong-config
+          target: /home/kong/kong.yml
+      healthCheck:
+        command:
+          - kong
+          - health
+        interval: 10s
+        timeout: 5s
+        retries: 5
+      dependsOn:
+        - db
+      resources:
+        cpu: "500m"
+        memory: 512Mi
+
+    - name: auth
+      image: supabase/gotrue:v2.185.0
+      replicas: 1
+      ports:
+        - 9999
+      env:
+        GOTRUE_API_HOST: 0.0.0.0
+        GOTRUE_API_PORT: "9999"
+        API_EXTERNAL_URL: "${site_url | http://localhost:8000}"
+        GOTRUE_DB_DRIVER: postgres
+        GOTRUE_DB_DATABASE_URL: "postgres://supabase_auth_admin:${postgres_password}@db:5432/postgres"
+        GOTRUE_SITE_URL: "${site_url | http://localhost:3000}"
+        GOTRUE_URI_ALLOW_LIST: "*"
+        GOTRUE_DISABLE_SIGNUP: "false"
+        GOTRUE_JWT_ADMIN_ROLES: service_role
+        GOTRUE_JWT_AUD: authenticated
+        GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+        GOTRUE_JWT_EXP: "${jwt_expiry | 3600}"
+        GOTRUE_JWT_SECRET: "${jwt_secret}"
+        GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+        GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
+        GOTRUE_MAILER_AUTOCONFIRM: "true"
+        GOTRUE_SMTP_HOST: "${smtp_host | }"
+        GOTRUE_SMTP_PORT: "${smtp_port | 587}"
+        GOTRUE_SMTP_USER: "${smtp_user | }"
+        GOTRUE_SMTP_PASS: "${smtp_password | }"
+        GOTRUE_SMTP_ADMIN_EMAIL: "${smtp_sender | noreply@example.com}"
+        GOTRUE_SMTP_SENDER_NAME: Supabase
+        GOTRUE_MAILER_URLPATHS_INVITE: /auth/v1/verify
+        GOTRUE_MAILER_URLPATHS_CONFIRMATION: /auth/v1/verify
+        GOTRUE_MAILER_URLPATHS_RECOVERY: /auth/v1/verify
+        GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE: /auth/v1/verify
+      healthCheck:
+        path: /health
+        interval: 10s
+        timeout: 5s
+        retries: 5
+      dependsOn:
+        - db
+      resources:
+        cpu: "250m"
+        memory: 256Mi
+
+    - name: rest
+      image: postgrest/postgrest:v12.2.0
+      replicas: 1
+      ports:
+        - 3000
+      env:
+        PGRST_DB_URI: "postgres://authenticator:${postgres_password}@db:5432/postgres"
+        PGRST_DB_SCHEMAS: public,storage,graphql_public
+        PGRST_DB_ANON_ROLE: anon
+        PGRST_JWT_SECRET: "${jwt_secret}"
+        PGRST_DB_USE_LEGACY_GUCS: "false"
+        PGRST_APP_SETTINGS_JWT_SECRET: "${jwt_secret}"
+        PGRST_APP_SETTINGS_JWT_EXP: "${jwt_expiry | 3600}"
+      healthCheck:
+        path: /
+        interval: 10s
+        timeout: 5s
+        retries: 5
+      dependsOn:
+        - db
+      resources:
+        cpu: "250m"
+        memory: 256Mi
+
+    - name: realtime
+      image: supabase/realtime:v2.30.0
+      replicas: 1
+      ports:
+        - 4000
+      env:
+        PORT: "4000"
+        DB_HOST: db
+        DB_PORT: "5432"
+        DB_USER: supabase_admin
+        DB_PASSWORD: "${postgres_password}"
+        DB_NAME: postgres
+        DB_AFTER_CONNECT_QUERY: SET search_path TO _realtime
+        DB_ENC_KEY: supabaserealtime
+        API_JWT_SECRET: "${jwt_secret}"
+        SECRET_KEY_BASE: "${jwt_secret}"
+        ERL_AFLAGS: -proto_dist inet_tcp
+        DNS_NODES: ""
+        RLIMIT_NOFILE: "10000"
+      healthCheck:
+        path: /
+        interval: 10s
+        timeout: 5s
+        retries: 5
+      dependsOn:
+        - db
+      resources:
+        cpu: "250m"
+        memory: 512Mi
+
+    - name: storage
+      image: supabase/storage-api:v1.0.6
+      replicas: 1
+      ports:
+        - 5000
+      env:
+        ANON_KEY: "${anon_key}"
+        SERVICE_KEY: "${service_role_key}"
+        POSTGREST_URL: http://rest:3000
+        PGRST_JWT_SECRET: "${jwt_secret}"
+        DATABASE_URL: "postgres://supabase_storage_admin:${postgres_password}@db:5432/postgres"
+        FILE_SIZE_LIMIT: "${file_size_limit | 52428800}"
+        STORAGE_BACKEND: file
+        FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+        TENANT_ID: stub
+        REGION: stub
+        GLOBAL_S3_BUCKET: stub
+        ENABLE_IMAGE_TRANSFORMATION: "true"
+        IMGPROXY_URL: http://imgproxy:5001
+      volumes:
+        - name: storage-data
+          target: /var/lib/storage
+          type: volume
+      healthCheck:
+        path: /status
+        interval: 10s
+        timeout: 5s
+        retries: 5
+      dependsOn:
+        - db
+        - rest
+        - imgproxy
+      resources:
+        cpu: "250m"
+        memory: 256Mi
+
+    - name: imgproxy
+      image: darthsim/imgproxy:v3.8.0
+      replicas: 1
+      ports:
+        - 5001
+      env:
+        IMGPROXY_BIND: ":5001"
+        IMGPROXY_LOCAL_FILESYSTEM_ROOT: /
+        IMGPROXY_USE_ETAG: "true"
+        IMGPROXY_ENABLE_WEBP_DETECTION: "true"
+      healthCheck:
+        path: /health
+        interval: 10s
+        timeout: 5s
+        retries: 3
+      resources:
+        cpu: "250m"
+        memory: 256Mi
+
+    - name: meta
+      image: supabase/postgres-meta:v0.80.0
+      replicas: 1
+      ports:
+        - 8080
+      env:
+        PG_META_PORT: "8080"
+        PG_META_DB_HOST: db
+        PG_META_DB_PORT: "5432"
+        PG_META_DB_NAME: postgres
+        PG_META_DB_USER: supabase_admin
+        PG_META_DB_PASSWORD: "${postgres_password}"
+      healthCheck:
+        path: /health
+        interval: 10s
+        timeout: 5s
+        retries: 3
+      dependsOn:
+        - db
+      resources:
+        cpu: "100m"
+        memory: 128Mi
+
+    - name: studio
+      image: supabase/studio:2024.01.19-e47cd05
+      replicas: 1
+      ports:
+        - 3000
+      env:
+        STUDIO_PG_META_URL: http://meta:8080
+        POSTGRES_PASSWORD: "${postgres_password}"
+        DEFAULT_ORGANIZATION_NAME: "${organization.name | My Organization}"
+        DEFAULT_PROJECT_NAME: "${project.name | My Project}"
+        SUPABASE_URL: http://kong:8000
+        SUPABASE_PUBLIC_URL: "${site_url | http://localhost:8000}"
+        SUPABASE_ANON_KEY: "${anon_key}"
+        SUPABASE_SERVICE_KEY: "${service_role_key}"
+        AUTH_JWT_SECRET: "${jwt_secret}"
+        NEXT_PUBLIC_ENABLE_LOGS: "false"
+        NEXT_ANALYTICS_BACKEND_PROVIDER: postgres
+      healthCheck:
+        path: /api/profile
+        interval: 10s
+        timeout: 5s
+        retries: 5
+      dependsOn:
+        - db
+        - meta
+        - kong
+      resources:
+        cpu: "500m"
+        memory: 512Mi
+
+  configs:
+    kong-config:
+      content: |
+        _format_version: "2.1"
+        _transform: true
+
+        services:
+          - name: auth-v1-open
+            url: http://auth:9999/verify
+            routes:
+              - name: auth-v1-open
+                strip_path: true
+                paths:
+                  - /auth/v1/verify
+            plugins:
+              - name: cors
+          - name: auth-v1-open-callback
+            url: http://auth:9999/callback
+            routes:
+              - name: auth-v1-open-callback
+                strip_path: true
+                paths:
+                  - /auth/v1/callback
+            plugins:
+              - name: cors
+          - name: auth-v1-open-authorize
+            url: http://auth:9999/authorize
+            routes:
+              - name: auth-v1-open-authorize
+                strip_path: true
+                paths:
+                  - /auth/v1/authorize
+            plugins:
+              - name: cors
+          - name: auth-v1
+            url: http://auth:9999/
+            routes:
+              - name: auth-v1
+                strip_path: true
+                paths:
+                  - /auth/v1/
+            plugins:
+              - name: cors
+              - name: key-auth
+                config:
+                  hide_credentials: false
+          - name: rest-v1
+            url: http://rest:3000/
+            routes:
+              - name: rest-v1
+                strip_path: true
+                paths:
+                  - /rest/v1/
+            plugins:
+              - name: cors
+              - name: key-auth
+                config:
+                  hide_credentials: false
+          - name: realtime-v1
+            url: http://realtime:4000/socket
+            routes:
+              - name: realtime-v1
+                strip_path: true
+                paths:
+                  - /realtime/v1/
+            plugins:
+              - name: cors
+              - name: key-auth
+                config:
+                  hide_credentials: false
+          - name: storage-v1
+            url: http://storage:5000/
+            routes:
+              - name: storage-v1
+                strip_path: true
+                paths:
+                  - /storage/v1/
+            plugins:
+              - name: cors
+              - name: key-auth
+                config:
+                  hide_credentials: false
+          - name: meta
+            url: http://meta:8080/
+            routes:
+              - name: meta
+                strip_path: true
+                paths:
+                  - /pg/
+            plugins:
+              - name: key-auth
+                config:
+                  hide_credentials: false
+
+        consumers:
+          - username: ANON
+            keyauth_credentials:
+              - key: ${SUPABASE_ANON_KEY}
+          - username: SERVICE_ROLE
+            keyauth_credentials:
+              - key: ${SUPABASE_SERVICE_KEY}
+
+        acls:
+          - consumer: ANON
+            group: anon
+          - consumer: SERVICE_ROLE
+            group: admin
+
+  volumes:
+    db-data:
+      driver: local
+      labels:
+        app: supabase
+        component: database
+
+    storage-data:
+      driver: local
+      labels:
+        app: supabase
+        component: storage
+
+  ingress:
+    api:
+      path: /
+      service: kong
+      port: 8000
+      description: Supabase API Gateway
+
+    studio:
+      path: /studio
+      service: studio
+      port: 3000
+      description: Supabase Studio Dashboard
+
+  healthGates:
+    - name: database-ready
+      service: db
+      condition: healthy
+      timeout: 120s
+
+    - name: api-ready
+      service: kong
+      condition: healthy
+      timeout: 60s
+
+    - name: auth-ready
+      service: auth
+      condition: healthy
+      timeout: 60s
+
+  rollback:
+    trigger: health_gate_failed
+    strategy: instant
+    preserveLogs: true

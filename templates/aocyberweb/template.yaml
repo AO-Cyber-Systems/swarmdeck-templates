@@ -1,0 +1,158 @@
+apiVersion: swarmdeck/v1
+kind: AppTemplate
+metadata:
+  name: aocyberweb
+  version: "1.0.0"
+  description: AO Cyber Systems Web Hub - Central portal for AO Cyber products and services
+  icon: https://aocyber.com/favicon.ico
+  tags:
+    - web
+    - portal
+    - aocyber
+    - hub
+spec:
+  variables:
+    - name: supabase_url
+      type: string
+      required: true
+      description: Supabase API URL for authentication and data
+
+    - name: supabase_anon_key
+      type: secret
+      required: true
+      description: Supabase anonymous API key
+
+    - name: supabase_service_key
+      type: secret
+      required: true
+      description: Supabase service role API key
+
+    - name: site_url
+      type: string
+      default: https://aocyber.com
+      description: Public URL of the web hub
+
+    - name: enable_analytics
+      type: boolean
+      default: true
+      description: Enable usage analytics
+
+    - name: contact_email
+      type: string
+      default: contact@aocyber.com
+      description: Contact email displayed on site
+
+    - name: web_replicas
+      type: number
+      default: 2
+      description: Number of web frontend replicas
+
+    - name: api_replicas
+      type: number
+      default: 2
+      description: Number of API replicas
+
+  services:
+    - name: web
+      image: ghcr.io/ao-cyber-systems/aocyberweb:latest
+      replicas: "${web_replicas | 2}"
+      ports:
+        - 3000
+      env:
+        NODE_ENV: production
+        PUBLIC_SUPABASE_URL: "${supabase_url}"
+        PUBLIC_SUPABASE_ANON_KEY: "${supabase_anon_key}"
+        PUBLIC_SITE_URL: "${site_url | https://aocyber.com}"
+        PUBLIC_ENABLE_ANALYTICS: "${enable_analytics | true}"
+        PUBLIC_CONTACT_EMAIL: "${contact_email | contact@aocyber.com}"
+        ORIGIN: "${site_url | https://aocyber.com}"
+      healthCheck:
+        path: /health
+        interval: 10s
+        timeout: 5s
+        retries: 3
+      resources:
+        cpu: "250m"
+        memory: 256Mi
+      dependsOn:
+        - api
+
+    - name: api
+      image: ghcr.io/ao-cyber-systems/aocyberweb-api:latest
+      replicas: "${api_replicas | 2}"
+      ports:
+        - 8080
+      env:
+        PORT: "8080"
+        SUPABASE_URL: "${supabase_url}"
+        SUPABASE_SERVICE_KEY: "${supabase_service_key}"
+        SITE_URL: "${site_url | https://aocyber.com}"
+        LOG_LEVEL: info
+        ENVIRONMENT: "${environment.type | production}"
+      healthCheck:
+        path: /health
+        interval: 10s
+        timeout: 5s
+        retries: 3
+      resources:
+        cpu: "250m"
+        memory: 256Mi
+
+    - name: redis
+      image: redis:7-alpine
+      replicas: 1
+      ports:
+        - 6379
+      env:
+        REDIS_MAXMEMORY: 128mb
+        REDIS_MAXMEMORY_POLICY: allkeys-lru
+      volumes:
+        - name: redis-data
+          target: /data
+          type: volume
+      healthCheck:
+        command:
+          - redis-cli
+          - ping
+        interval: 10s
+        timeout: 5s
+        retries: 3
+      resources:
+        cpu: "100m"
+        memory: 128Mi
+
+  volumes:
+    redis-data:
+      driver: local
+      labels:
+        app: aocyberweb
+        component: cache
+
+  ingress:
+    web:
+      path: /
+      service: web
+      port: 3000
+      description: AO Cyber Web Hub frontend
+
+    api:
+      path: /api
+      service: api
+      port: 8080
+      description: Backend API endpoints
+
+  healthGates:
+    - name: api-ready
+      service: api
+      condition: healthy
+      timeout: 60s
+
+    - name: web-ready
+      service: web
+      condition: healthy
+      timeout: 60s
+
+  rollback:
+    trigger: health_gate_failed
+    strategy: instant
+    preserveLogs: true
